@@ -306,13 +306,6 @@ class AIConfigurationError(Exception):
     """Sağlayıcı adı geçersiz ya da gereken API anahtarı yok."""
 
 
-def _require(env: Mapping[str, str], name: str) -> str:
-    value = env.get(name, "").strip()
-    if not value:
-        raise AIConfigurationError(f"{name} tanımlı değil. Anahtarı .env dosyasına yazın.")
-    return value
-
-
 AI_TIMEOUT_SECONDS = 20
 """Tek bir deneme bu sürede yanıt almazsa kesilir; sayfa sonsuza kadar beklemez. Yoğun anlarda
 model hiç yanıt vermeden bekletebiliyor; kısa tutulur ki yedek modele çabuk geçilsin."""
@@ -331,56 +324,10 @@ def create_ai_service(env: Mapping[str, str] | None = None) -> AIService:
     NEARSWAP_AI_PROVIDER = fake | openai | gemini (varsayılan fake)
     OPENAI_API_KEY / GEMINI_API_KEY, isteğe bağlı NEARSWAP_OPENAI_MODEL / NEARSWAP_GEMINI_MODEL
 
-    SDK'lar yalnızca burada, ilgili sağlayıcı seçildiğinde içe aktarılır; testler ve `fake`
-    için openai / google-genai paketlerinin kurulu olması gerekmez.
+    Kurulumun kendisi Factory Method kalıbıyla nearswap/factory.py içindeki fabrika sınıflarında
+    yapılır; bu fonksiyon yalnızca doğru fabrikayı seçip create() çağırır.
     """
+    from nearswap.factory import factory_for, provider_from_env
+
     env = os.environ if env is None else env
-    provider = env.get("NEARSWAP_AI_PROVIDER", "fake").strip().lower()
-
-    if provider == "fake":
-        return FakeAIAdapter()
-
-    if provider == "openai":
-        from openai import OpenAI
-
-        client = OpenAI(
-            api_key=_require(env, "OPENAI_API_KEY"),
-            timeout=AI_TIMEOUT_SECONDS,
-            max_retries=AI_RETRY_ATTEMPTS - 1,  # OpenAI SDK geçici hataları kendisi tekrar dener
-        )
-        return OpenAIAdapter(client, model=env.get("NEARSWAP_OPENAI_MODEL") or DEFAULT_OPENAI_MODEL)
-
-    if provider == "gemini":
-        from google import genai
-
-        gemini_client = genai.Client(
-            api_key=_require(env, "GEMINI_API_KEY"),
-            http_options={
-                "timeout": AI_TIMEOUT_SECONDS * 1000,  # milisaniye
-                # SDK varsayılan olarak hiç tekrar denemez; Google'ın geçici yoğunluk hatalarında
-                # (503 UNAVAILABLE) isteği birkaç saniye arayla tekrarlıyoruz.
-                "retry_options": {
-                    "attempts": AI_RETRY_ATTEMPTS,
-                    "initial_delay": 2.0,
-                    "max_delay": 8.0,
-                    "http_status_codes": _RETRYABLE_STATUS_CODES,
-                },
-            },
-        )
-        thinking = env.get("NEARSWAP_GEMINI_THINKING", DEFAULT_GEMINI_THINKING).strip().lower() or None
-        fallbacks_env = env.get("NEARSWAP_GEMINI_FALLBACK_MODELS")
-        fallbacks = (
-            DEFAULT_GEMINI_FALLBACK_MODELS
-            if fallbacks_env is None
-            else tuple(m.strip() for m in fallbacks_env.split(",") if m.strip())
-        )
-        return GeminiAdapter(
-            gemini_client,
-            model=env.get("NEARSWAP_GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
-            thinking_level=thinking,
-            fallback_models=fallbacks,
-        )
-
-    raise AIConfigurationError(
-        f"Bilinmeyen NEARSWAP_AI_PROVIDER: {provider!r}. Geçerli değerler: fake, openai, gemini."
-    )
+    return factory_for(provider_from_env(env)).create(env)
