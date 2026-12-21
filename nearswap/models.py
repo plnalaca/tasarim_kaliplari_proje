@@ -92,6 +92,14 @@ class ListingNotFoundError(NearSwapError):
         super().__init__(f"'{listing_id}' numaralı ilan bulunamadı.")
 
 
+class NothingToUndoError(NearSwapError):
+    """İlanda geri alınacak bir işlem yok."""
+
+    def __init__(self, listing_id: str) -> None:
+        super().__init__("Bu ilanda geri alınacak bir işlem yok.")
+        self.listing_id = listing_id
+
+
 class DraftNotFoundError(NearSwapError):
     """Yayınlanmak istenen taslak sunucuda yok (süresi doldu ya da sunucu yeniden başladı)."""
 
