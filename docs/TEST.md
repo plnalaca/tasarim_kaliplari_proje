@@ -1,6 +1,6 @@
 # NearSwap Test Dokümanı
 
-131 otomatik testin hepsi geçiyor ve kodun yüzde 98'ini çalıştırıyor (763 komuttan 750'si). Kod mypy strict modunda hatasız geçiyor.
+176 otomatik testin hepsi geçiyor ve kodun yüzde 98'ini çalıştırıyor (938 komuttan 923'ü). Kod mypy strict modunda hatasız geçiyor.
 
 ## Çalıştırma
 
@@ -26,6 +26,7 @@ Testler gerçek yapay zekâ API'sine hiç istek atmaz ve kullanıcının `data/`
 |---|---|---|
 | `tests/test_ai.py` | 42 | İki adaptörün doğru isteği gönderip yanıtı ortak tiplere çevirmesi, bozuk yanıtlar, sağlayıcı seçimi, zaman aşımı, yeniden deneme, Gemini düşünme düzeyi ve yoğun ana modelden yedek modele geçiş (Adapter) |
 | `tests/test_factory.py` | 16 | Sağlayıcı adına göre doğru fabrikanın seçilmesi, her fabrikanın doğru uyarlayıcıyı kurması ve kendi API anahtarını istemesi, Gemini ayarları, mevcut kodu değiştirmeden yeni sağlayıcı eklenebilmesi (Factory Method) |
+| `tests/test_commands.py` | 29 | Her komutun ilanı doğru duruma geçirmesi ve geri almada önceki duruma döndürmesi, izin verilmeyen işlemin geçmişe eklenmemesi, yalnızca son işlemin ve arka arkaya iki işlemin geri alınması, geri alınacak işlem yokken hata, geri alınmış halin diske yazılması, `/undo` ve `/history` uçları ve 409 (Command) |
 | `tests/test_states.py` | 18 | Geçiş tablosunun 16 hücresinin her biri, hata mesajı, arayüzün soyutluğu (State) |
 | `tests/test_moderation.py` | 16 | Zincirin bağlanması ve ilk retle durması, her halka, Türkçe büyük harf, kelime sınırı, ucuz kontrol reddedince yapay zekânın çağrılmaması (Chain of Responsibility) |
 | `tests/test_api.py` | 22 | Uçtan uca HTTP akışları, hata kodları (422, 409, 404, 415, 503), arayüz sayfası, saklanan taslaktan yayınlarken ya da alanlar doluyken yapay zekânın taslak için çağrılmaması |
@@ -45,6 +46,9 @@ Testler gerçek yapay zekâ API'sine hiç istek atmaz ve kullanıcının `data/`
 | Builder, Adapter | `test_publishing_from_draft_calls_the_ai_draft_only_once` | Fotoğraf seçilirken üretilen taslak yayınlarken yeniden kullanılır; yapay zekâ taslak için bir kez çağrılır |
 | Factory Method | `test_factory_for_picks_the_factory_of_the_provider` | `.env`'deki sağlayıcı adına göre doğru fabrika seçilir |
 | Factory Method | `test_new_provider_can_be_added_without_changing_existing_factories` | Yeni bir sağlayıcı, mevcut fabrikalar değişmeden eklenebilir |
+| Command | `test_undo_last_undoes_only_the_last_command` | Yalnızca son işlem geri alınır; önceki işlemler geçmişte kalır |
+| Command | `test_forbidden_action_is_rejected_and_not_recorded` | Satılmış ilan rezerve edilemez ve bu deneme geçmişe eklenmez |
+| Command | `test_service_undo_is_saved_to_disk` | Geri alınmış durum sunucu yeniden başladıktan sonra da korunur |
 | State | `test_transition_table` (16 durum) | Her durum yalnızca izin verdiği işlemi kabul eder, reddedilen işlem durumu değiştirmez |
 | State | `test_restored_listing_still_follows_state_rules` | Diskten yüklenen satılmış ilan da rezerve edilemez |
 | Chain of Responsibility | `test_default_chain_does_not_call_ai_when_banned_word_rejects` | Ucuz kontrol reddederse yapay zekâ çağrılmaz |

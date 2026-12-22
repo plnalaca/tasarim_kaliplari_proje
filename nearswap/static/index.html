@@ -122,6 +122,7 @@
     font: 700 13px var(--font-body); color: var(--ink); cursor: pointer;
   }
   .actions button:hover { border-color: var(--ink); }
+  .actions button.undo { background: transparent; border-style: dashed; }
 
   /* Kapı askısı: ilanın durumu (State) */
   .hanger {
@@ -226,7 +227,7 @@
 
       <div class="log" aria-live="polite">
         <h3>Ne oldu?</h3>
-        <ol id="log"><li class="empty">Bir ilan verdiğinde ya da durumunu değiştirdiğinde, hangi kalıbın ne yaptığı burada görünür.</li></ol>
+        <ol id="log"><li class="empty">Bir ilan verdiğinde, durumunu değiştirdiğinde ya da bir işlemi geri aldığında, hangi kalıbın ne yaptığı burada görünür.</li></ol>
       </div>
     </div>
   </section>
@@ -314,6 +315,7 @@ function explainError(r) {
     return d.reason;
   }
   if (d.error === "gecersiz_islem") { log("State", d.detail, true); return d.detail; }
+  if (d.error === "geri_alinacak_islem_yok") { log("Command", d.detail, true); return d.detail; }
   if (r.status === 503) { log("Adapter", d.detail, true); return d.detail; }
   if (r.status === 0) { log("Sunucu", d.detail, true); return d.detail; }
   const msg = d.detail ? (typeof d.detail === "string" ? d.detail : "Formdaki alanları kontrol et.") : "Beklenmeyen bir hata oluştu.";
@@ -489,6 +491,12 @@ function card(l) {
     b.addEventListener("click", () => changeState(l, a));
     actions.append(b);
   }
+  // Command: son işlem geri alınabilir ve işlem geçmişi günlüğe yazdırılabilir.
+  const undo = document.createElement("button"); undo.type = "button"; undo.className = "undo";
+  undo.textContent = "Geri al"; undo.addEventListener("click", () => undoLast(l));
+  const hist = document.createElement("button"); hist.type = "button"; hist.className = "undo";
+  hist.textContent = "Geçmiş"; hist.addEventListener("click", () => showHistory(l));
+  actions.append(undo, hist);
   body.append(actions);
 
   el.append(photo, body, hanger);
@@ -499,7 +507,26 @@ async function changeState(l, action) {
   const r = await call("POST", `/listings/${l.listing_id}/${action.path}`);
   if (!r.ok) { toast(explainError(r), true); return; }
   log("State", `"${l.title}" ${STATUS_LABEL[l.status].toLowerCase()} → ${STATUS_LABEL[r.data.status].toLowerCase()}.`);
+  log("Command", `"${action.label.toLowerCase()}" işlemi geçmişe eklendi; geri alınabilir.`);
   loadBoard();
+}
+
+async function undoLast(l) {
+  const r = await call("POST", `/listings/${l.listing_id}/undo`);
+  if (!r.ok) { toast(explainError(r), true); return; }
+  const now = r.data.listing.status;
+  log("Command", `"${r.data.undone}" geri alındı; "${l.title}" ${STATUS_LABEL[l.status].toLowerCase()} → ${STATUS_LABEL[now].toLowerCase()}.`);
+  toast(`"${r.data.undone}" geri alındı.`);
+  loadBoard();
+}
+
+async function showHistory(l) {
+  const r = await call("GET", `/listings/${l.listing_id}/history`);
+  if (!r.ok) { toast(explainError(r), true); return; }
+  if (r.data.length === 0) { log("Command", `"${l.title}" için kayıtlı işlem yok.`); return; }
+  const items = r.data.map((e) =>
+    `${e.action} (${new Date(e.executed_at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })})`);
+  log("Command", `"${l.title}" işlem geçmişi: ${items.join(", ")}.`);
 }
 
 async function loadBoard() {

@@ -310,7 +310,7 @@ Reddedilen bir ilan kaydedilmez; fotoğraftan ilan verilirken reddedilen ilanın
 
 ## 9. Test stratejisi
 
-131 test, gerçek API'ye hiç istek atmadan çalışır; yapay zekâ gereken yerlerde `FakeAIAdapter` ya da sahte SDK istemcileri kullanılır.
+176 test, gerçek API'ye hiç istek atmadan çalışır; yapay zekâ gereken yerlerde `FakeAIAdapter` ya da sahte SDK istemcileri kullanılır.
 
 | Dosya | Test | Kapsam |
 |---|---|---|
@@ -318,7 +318,9 @@ Reddedilen bir ilan kaydedilmez; fotoğraftan ilan verilirken reddedilen ilanın
 | `test_states.py` | 18 | Geçiş tablosunun tamamı |
 | `test_models.py` | 11 | Arayüzlerin soyutluğu, Context'in devri, varsayılan durum davranışı |
 | `test_ai.py` | 42 | İki adaptör, yanıt çevirme, sağlayıcı seçimi, yedek model |
+| `test_factory.py` | 16 | Fabrikaların seçilmesi ve doğru uyarlayıcıyı kurması |
 | `test_moderation.py` | 16 | Zincir ve halkalar |
+| `test_commands.py` | 29 | Komutlar, geri alma, işlem geçmişi ve ilgili uç noktalar |
 | `test_storage.py` | 12 | Yeniden başlatma sonrası ilanlar, durumlar ve fotoğraflar |
 | `test_api.py` | 22 | Uçtan uca HTTP akışları, hata kodları ve taslağın yeniden kullanılması |
 
@@ -374,3 +376,77 @@ Factory "hangi nesne oluşturulacak?" sorusunu, Adapter "oluşturulan nesne uygu
 ### Testler · `tests/test_factory.py` (16 test)
 
 Fabrika arayüzünün soyutluğu, sağlayıcı adına göre doğru fabrikanın seçilmesi (büyük/küçük harf duyarsız), bilinmeyen sağlayıcıda geçerli adların listelenmesi, her fabrikanın doğru uyarlayıcıyı ve gereken anahtarı istemesi, Gemini ayarlarının okunması ve mevcut kodu değiştirmeden yeni bir sağlayıcının eklenebilmesi.
+
+## 11. Command (davranışsal) · `commands.py`
+
+### Problem
+
+İlanı yayınlama, rezerve etme, satıldı olarak işaretleme ve rezervasyonu iptal etme doğrudan `Listing` üzerinde çağrılıyordu ve iz bırakmıyordu. Yanlışlıkla "Satıldı"ya basan bir satıcı bu işlemi geri alamıyordu; bir ilanın hangi işlemlerden geçtiği de tutulmuyordu.
+
+### Çözüm
+
+Her işlem, kendi geri alma bilgisini taşıyan bir komut nesnesine dönüştürüldü. `ListingService` işlemi doğrudan çağırmak yerine bir komut oluşturur ve `CommandHistory` ile çalıştırır. `CommandHistory` her ilan için ayrı bir geçmiş tutar; bu geçmiş hem son işlemi geri almak hem de işlem geçmişini göstermek için kullanılır.
+
+| Rol | Sınıf |
+|---|---|
+| Command | `ListingCommand` (`name`, `execute`, `undo`) |
+| ConcreteCommand | `PublishCommand`, `ReserveCommand`, `MarkSoldCommand`, `CancelReservationCommand` |
+| Invoker | `CommandHistory` (`run`, `undo_last`, `entries`) |
+| Receiver | `Listing` |
+| Client | `ListingService` |
+
+```mermaid
+classDiagram
+    class ListingCommand {
+        <<abstract>>
+        -_listing: Listing
+        -_previous: ListingState
+        +name: str
+        +execute()
+        +undo()
+    }
+    class CommandHistory {
+        +run(command) HistoryEntry
+        +undo_last(listing_id) HistoryEntry
+        +entries(listing_id) tuple
+    }
+    class HistoryEntry {
+        +command: ListingCommand
+        +executed_at: datetime
+    }
+    ListingCommand <|-- PublishCommand
+    ListingCommand <|-- ReserveCommand
+    ListingCommand <|-- MarkSoldCommand
+    ListingCommand <|-- CancelReservationCommand
+    ListingCommand --> Listing : receiver
+    CommandHistory o-- HistoryEntry
+    HistoryEntry --> ListingCommand
+    ListingService --> CommandHistory : run / undo_last
+```
+
+| Uç nokta | Ne yapar |
+|---|---|
+| `POST /listings/{id}/undo` | Son işlemi geri alır; geri alınan işlemin adını ve ilanın yeni halini döner. Geri alınacak işlem yoksa 409 |
+| `GET /listings/{id}/history` | İşlem geçmişi: her kayıtta işlem adı ve zamanı |
+
+Arayüzde her ilan kartında "Geri al" ve "Geçmiş" düğmeleri bulunur; "Ne oldu?" günlüğünde "Command" satırları görünür.
+
+### Tasarım kararları
+
+- **Geçiş kuralları State'te kalır.** Komut, `execute()` içinde işi ilana devreder (`listing.reserve()` gibi). İzin verilmeyen bir işlemde State yine `InvalidTransitionError` fırlatır ve komut geçmişe eklenmez.
+- **Geri alma bilgisi komutun içindedir.** `execute()` asıl işlemi çağırmadan önce ilanın o anki durumunu saklar; `undo()` ilanı `transition_to()` ile bu duruma döndürür. Geri alma geçiş tablosunun bir parçası değildir (örneğin satılmış ilanı aktife döndüren bir işlem tabloda yoktur); bu yüzden bilerek doğrudan önceki duruma geçilir.
+- **Geçmiş ilan başına tutulur.** Bir ilanda geri alma, başka bir ilanın geçmişini etkilemez. Her kayıtta işlem adı ve zaman damgası (`datetime.now(UTC)`) bulunur. Geri alınacak işlem yoksa `NothingToUndoError` fırlatılır ve API 409 döner.
+- **Geri alınmış hal kaydedilir.** Geri almadan sonra ilan `JsonFileStore` ile diske yazılır; sunucu yeniden başlayınca ilan geri alınmış haliyle gelir. İşlem geçmişi yalnızca bellekte tutulur ve sunucu yeniden başlayınca sıfırlanır.
+
+### State ile ilişkisi
+
+State "bu durumda hangi işlem yapılabilir?" sorusunu, Command "yapılan işlem nasıl saklanır ve geri alınır?" sorusunu çözer. Komutlar `Listing`'in State kalıbıyla çalışan metotlarını çağırır; geçiş kurallarına dokunmaz.
+
+### Neden başka bir kalıp değil
+
+- **Strategy değil:** Strategy bir işin *nasıl* yapılacağını değiştirir; Command ise yapılacak işin kendisini nesneye dönüştürür, saklar ve geri alır.
+- **Memento değil:** Memento yalnızca nesnenin durumunu saklar; Command ise yapılan işlemi ve onun nasıl geri alınacağını saklar.
+
+### Testler · `tests/test_commands.py` (29 test)
+
+Her komutun `execute()` ile ilanı doğru duruma geçirmesi ve `undo()` ile önceki duruma döndürmesi, izin verilmeyen işlemin geçmişe eklenmemesi, `undo_last` ile yalnızca son işlemin ve arka arkaya iki işlemin geri alınması, geri alınacak işlem yokken anlamlı hata, `ListingCommand`'ın doğrudan örneklenememesi, her ilanın ayrı geçmişi, geri alınmış halin diske yazılması ve `/undo`, `/history` uçlarının 409 ve 404 durumlarıyla birlikte çalışması.

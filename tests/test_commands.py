@@ -6,8 +6,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from nearswap.ai import FakeAIAdapter
+from nearswap.api import create_app
 from nearswap.builder import ListingDirector, StandardListingBuilder
 from nearswap.commands import (
     CancelReservationCommand,
@@ -228,3 +230,73 @@ def test_service_undo_and_history_need_an_existing_listing() -> None:
         service.undo_last("yok")
     with pytest.raises(ListingNotFoundError):
         service.history("yok")
+
+
+# --- API: /undo ve /history -----------------------------------------------------------------
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(create_app(_service()))
+
+
+def _create(client: TestClient) -> str:
+    body = {
+        "room_id": "yurt-a",
+        "seller_id": "pelin",
+        "title": "Çalışma lambası",
+        "price": "150",
+        "category": "elektronik",
+        "description": "Az kullanılmış.",
+        "photo_urls": ["https://ornek.com/lamba.jpg"],
+    }
+    listing_id: str = client.post("/listings", json=body).json()["listing_id"]
+    return listing_id
+
+
+def test_api_undo_returns_the_undone_action_and_the_listing(client: TestClient) -> None:
+    listing_id = _create(client)
+    client.post(f"/listings/{listing_id}/sold")
+
+    res = client.post(f"/listings/{listing_id}/undo")
+
+    assert res.status_code == 200
+    assert res.json()["undone"] == "satıldı olarak işaretle"
+    assert res.json()["listing"]["status"] == "aktif"
+    assert client.get(f"/listings/{listing_id}").json()["status"] == "aktif"
+
+
+def test_api_history_lists_actions_in_order(client: TestClient) -> None:
+    listing_id = _create(client)
+    client.post(f"/listings/{listing_id}/reserve")
+    client.post(f"/listings/{listing_id}/cancel-reservation")
+
+    res = client.get(f"/listings/{listing_id}/history")
+
+    assert res.status_code == 200
+    assert [e["action"] for e in res.json()] == ["yayınla", "rezerve et", "rezervasyonu iptal et"]
+    assert all(e["executed_at"] for e in res.json())
+
+
+def test_api_undo_with_nothing_to_undo_returns_409(client: TestClient) -> None:
+    listing_id = _create(client)
+    client.post(f"/listings/{listing_id}/undo")  # yayınlamayı geri alır
+
+    res = client.post(f"/listings/{listing_id}/undo")
+
+    assert res.status_code == 409
+    assert res.json()["error"] == "geri_alinacak_islem_yok"
+
+
+def test_api_rejected_action_is_not_added_to_history(client: TestClient) -> None:
+    listing_id = _create(client)
+    client.post(f"/listings/{listing_id}/sold")
+
+    assert client.post(f"/listings/{listing_id}/reserve").status_code == 409
+    actions = [e["action"] for e in client.get(f"/listings/{listing_id}/history").json()]
+    assert actions == ["yayınla", "satıldı olarak işaretle"]
+
+
+def test_api_undo_and_history_of_unknown_listing_return_404(client: TestClient) -> None:
+    assert client.post("/listings/yok/undo").status_code == 404
+    assert client.get("/listings/yok/history").status_code == 404

@@ -7,7 +7,7 @@ EBLG443 Tasarım Kalıpları dönem projesi, İstanbul Nişantaşı Üniversites
 |---|---|
 | Ekip | Pelin ALACA (20222022383), Handan VURAL (20222022396) |
 | Dil | Python 3.11+, FastAPI |
-| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method |
+| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method, Command |
 | Yapay zekâ | Fotoğraftan ilan taslağı üretme, ilanı yayından önce denetleme (Gemini ya da OpenAI) |
 
 | Belge | İçerik |
@@ -39,7 +39,7 @@ uvicorn nearswap.api:app
 Varsayılan yapay zekâ sağlayıcısı `fake`'tir: API anahtarı gerektirmez ve her fotoğrafa sabit bir taslak döner. Gerçek yapay zekâ için `.env` içinde `NEARSWAP_AI_PROVIDER=gemini` (ya da `openai`) yapılır ve ilgili anahtar girilir.
 
 ```bash
-pytest                                    # 131 test, kodun %98'i; ayrıntı: docs/TEST.md
+pytest                                    # 176 test, kodun %98'i; ayrıntı: docs/TEST.md
 mypy                                      # strict tip denetimi
 python scripts/try_ai.py urun.jpg         # seçili sağlayıcıyı sunucu olmadan deneme
 ```
@@ -54,6 +54,7 @@ nearswap/
 ├── ai.py             Adapter                   (yapısal)
 ├── states.py         State                     (davranışsal)
 ├── moderation.py     Chain of Responsibility   (davranışsal)
+├── commands.py       Command                   (davranışsal)
 ├── service.py        ListingService: kalıpları ilan verme akışında birleştirir
 ├── storage.py        JsonFileStore: ilanları ve fotoğrafları diskte saklar
 ├── api.py            FastAPI uç noktaları
@@ -83,6 +84,11 @@ docs/TASARIM.md       tasarım belgesi
 | **Chain of Responsibility** | Handler | `ModerationHandler` |
 | | ConcreteHandler | `BannedWordsHandler` → `PriceSanityHandler` → `AIModerationHandler` |
 | | Client | `ListingService` |
+| **Command** | Command | `ListingCommand` (`execute`, `undo`) |
+| | ConcreteCommand | `PublishCommand`, `ReserveCommand`, `MarkSoldCommand`, `CancelReservationCommand` |
+| | Invoker | `CommandHistory` |
+| | Receiver | `Listing` |
+| | Client | `ListingService` |
 
 Bütün arayüzler `abc.ABC` ile tanımlıdır ve her rol ayrı bir sınıfla karşılanır. Kalıplar çatıdan bağımsızdır; FastAPI yalnızca dış katmandır.
 
@@ -95,7 +101,7 @@ POST /ai/draft                              fotoğraf seçilince
 POST /listings/from-draft                   Yayınla'ya basınca (kullanıcının düzeltmeleriyle)
   ├─ ListingDirector.from_ai_draft(...)     Builder   -> Listing (taslak)
   ├─ zincir.handle(listing)                 Chain     -> BannedWords → PriceSanity → AIModeration
-  └─ listing.publish()                      State     -> aktif
+  └─ CommandHistory.run(PublishCommand)     Command   -> listing.publish(), State -> aktif
 ```
 
 Taslak yayınlarken yeniden üretilmez; yapay zekâ bir kez taslak, bir kez denetim için çağrılır.
@@ -114,10 +120,12 @@ Taslak yayınlarken yeniden üretilmez; yapay zekâ bir kez taslak, bir kez dene
 | POST | `/listings/{id}/reserve` | Rezerve et |
 | POST | `/listings/{id}/cancel-reservation` | Rezervasyonu iptal et |
 | POST | `/listings/{id}/sold` | Satıldı olarak işaretle |
+| POST | `/listings/{id}/undo` | İlandaki son işlemi geri alır; geri alınacak işlem yoksa 409 |
+| GET | `/listings/{id}/history` | İlanın işlem geçmişi (işlem adı ve zamanı) |
 | POST | `/photos` | Fotoğraf yükler, adresini döner |
 | GET | `/photos/{id}` | Yüklenen fotoğraf |
 
-Hata kodları: geçersiz ilan ve denetim reddi **422**, ilanın durumunda izin verilmeyen işlem **409**, bulunamayan ilan **404**, yapay zekâ servisine ulaşılamaması **503**.
+Hata kodları: geçersiz ilan ve denetim reddi **422**, ilanın durumunda izin verilmeyen işlem ve geri alınacak işlem olmaması **409**, bulunamayan ilan **404**, yapay zekâ servisine ulaşılamaması **503**.
 
 ## Yapılandırma (`.env`)
 

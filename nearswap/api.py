@@ -16,6 +16,7 @@ import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
@@ -28,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 
 from nearswap.ai import create_ai_service
 from nearswap.builder import ListingDirector, StandardListingBuilder
+from nearswap.commands import HistoryEntry
 from nearswap.models import (
     Category,
     DraftNotFoundError,
@@ -37,6 +39,7 @@ from nearswap.models import (
     ListingValidationError,
     ModerationRejectedError,
     NearSwapError,
+    NothingToUndoError,
 )
 from nearswap.moderation import build_default_chain
 from nearswap.service import ListingService, PreparedDraft
@@ -84,6 +87,20 @@ class ListingOut(BaseModel):
             photos=list(listing.photos),
             status=listing.status,
         )
+
+
+class HistoryEntryOut(BaseModel):
+    action: str = Field(examples=["rezerve et"])
+    executed_at: datetime
+
+    @classmethod
+    def of(cls, entry: HistoryEntry) -> HistoryEntryOut:
+        return cls(action=entry.name, executed_at=entry.executed_at)
+
+
+class UndoOut(BaseModel):
+    undone: str = Field(description="Geri alınan işlemin adı", examples=["satıldı olarak işaretle"])
+    listing: ListingOut
 
 
 class PhotoOut(BaseModel):
@@ -190,6 +207,10 @@ def create_app(service: ListingService | None = None) -> FastAPI:
     @app.exception_handler(InvalidTransitionError)
     async def _transition(_: Request, exc: InvalidTransitionError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"error": "gecersiz_islem", "detail": str(exc)})
+
+    @app.exception_handler(NothingToUndoError)
+    async def _nothing_to_undo(_: Request, exc: NothingToUndoError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "geri_alinacak_islem_yok", "detail": str(exc)})
 
     @app.exception_handler(DraftNotFoundError)
     async def _draft_missing(_: Request, exc: DraftNotFoundError) -> JSONResponse:
@@ -299,6 +320,15 @@ def create_app(service: ListingService | None = None) -> FastAPI:
     @app.post("/listings/{listing_id}/sold", response_model=ListingOut, tags=["durum"])
     def mark_sold(listing_id: str) -> ListingOut:
         return ListingOut.of(svc.mark_sold(listing_id))
+
+    @app.post("/listings/{listing_id}/undo", response_model=UndoOut, tags=["durum"])
+    def undo(listing_id: str) -> UndoOut:
+        entry = svc.undo_last(listing_id)
+        return UndoOut(undone=entry.name, listing=ListingOut.of(entry.command.listing))
+
+    @app.get("/listings/{listing_id}/history", response_model=list[HistoryEntryOut], tags=["durum"])
+    def history(listing_id: str) -> list[HistoryEntryOut]:
+        return [HistoryEntryOut.of(entry) for entry in svc.history(listing_id)]
 
     @app.post("/photos", response_model=PhotoOut, status_code=201, tags=["fotoğraflar"])
     async def upload_photo(photo: Annotated[UploadFile, File()]) -> PhotoOut:
