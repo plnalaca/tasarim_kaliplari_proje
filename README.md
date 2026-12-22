@@ -7,7 +7,7 @@ EBLG443 Tasarım Kalıpları dönem projesi, İstanbul Nişantaşı Üniversites
 |---|---|
 | Ekip | Pelin ALACA (20222022383), Handan VURAL (20222022396) |
 | Dil | Python 3.11+, FastAPI |
-| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility |
+| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method |
 | Yapay zekâ | Fotoğraftan ilan taslağı üretme, ilanı yayından önce denetleme (Gemini ya da OpenAI) |
 
 | Belge | İçerik |
@@ -50,6 +50,7 @@ python scripts/try_ai.py urun.jpg         # seçili sağlayıcıyı sunucu olmad
 nearswap/
 ├── models.py         Listing, Category, ListingDraft, ModerationResult, hatalar, turkish_lower
 ├── builder.py        Builder                   (yaratımsal)
+├── factory.py        Factory Method            (yaratımsal)
 ├── ai.py             Adapter                   (yapısal)
 ├── states.py         State                     (davranışsal)
 ├── moderation.py     Chain of Responsibility   (davranışsal)
@@ -70,6 +71,9 @@ docs/TASARIM.md       tasarım belgesi
 | | Builder | `ListingBuilder` |
 | | ConcreteBuilder | `StandardListingBuilder` |
 | | Director | `ListingDirector` (`from_form`, `from_ai_draft`) |
+| **Factory Method** | Creator | `AIServiceFactory` |
+| | ConcreteCreator | `FakeAIServiceFactory`, `OpenAIServiceFactory`, `GeminiServiceFactory` |
+| | Product | `AIService` (somut ürünler: `FakeAIAdapter`, `OpenAIAdapter`, `GeminiAdapter`) |
 | **Adapter** | Target | `AIService` |
 | | Adaptee | `openai.OpenAI`, `google.genai.Client` |
 | | Adapter | `OpenAIAdapter`, `GeminiAdapter` (testler için `FakeAIAdapter`) |

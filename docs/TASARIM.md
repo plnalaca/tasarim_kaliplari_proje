@@ -323,3 +323,54 @@ Reddedilen bir ilan kaydedilmez; fotoğraftan ilan verilirken reddedilen ilanın
 | `test_api.py` | 22 | Uçtan uca HTTP akışları, hata kodları ve taslağın yeniden kullanılması |
 
 Ek olarak mypy strict modunda hatasız geçer.
+
+## 10. Factory Method (yaratımsal) · `factory.py`
+
+### Problem
+
+Her yapay zekâ sağlayıcısının kurulumu farklıdır: OpenAI ve Gemini farklı SDK'lar, farklı API anahtarları ve farklı zaman aşımı ve yeniden deneme ayarları kullanır; Gemini'de ayrıca düşünme düzeyi ve yedek modeller ayarlanır. Bu kurulumlar önceden `create_ai_service()` içinde tek bir `if/elif` zinciriyle yapılıyordu. Yeni bir sağlayıcı eklemek bu fonksiyonu değiştirmeyi gerektiriyordu ve fonksiyon büyüdükçe test etmek zorlaşıyordu.
+
+### Çözüm
+
+Her sağlayıcının kurulumu kendi fabrika sınıfına taşındı. Uygulama yalnızca `AIServiceFactory` arayüzünü bilir ve `create(env)` çağırır; hangi somut uyarlayıcının oluşturulacağına seçilen fabrika karar verir. `factory_for(provider)` `.env` içindeki `NEARSWAP_AI_PROVIDER` adına göre fabrikayı bulur. `create_ai_service()` dışarıdan aynı kaldığı için `api.py` ve mevcut testler değişmedi.
+
+| Rol | Sınıf |
+|---|---|
+| Creator | `AIServiceFactory` (factory method: `create`) |
+| ConcreteCreator | `FakeAIServiceFactory`, `OpenAIServiceFactory`, `GeminiServiceFactory` |
+| Product | `AIService` |
+| ConcreteProduct | `FakeAIAdapter`, `OpenAIAdapter`, `GeminiAdapter` |
+
+```mermaid
+classDiagram
+    class AIServiceFactory {
+        <<abstract>>
+        +provider: str
+        +create(env) AIService
+    }
+    AIServiceFactory <|-- FakeAIServiceFactory
+    AIServiceFactory <|-- OpenAIServiceFactory
+    AIServiceFactory <|-- GeminiServiceFactory
+    FakeAIServiceFactory ..> FakeAIAdapter : oluşturur
+    OpenAIServiceFactory ..> OpenAIAdapter : oluşturur
+    GeminiServiceFactory ..> GeminiAdapter : oluşturur
+```
+
+### Tasarım kararları
+
+- SDK'lar yalnızca ilgili fabrikanın `create()` metodu içinde içe aktarılır; testler ve `fake` sağlayıcı için `openai` ve `google-genai` paketlerinin kurulu olması gerekmez.
+- Sağlayıcılar `DEFAULT_FACTORIES` tablosunda tutulur. Yeni bir sağlayıcı için yeni bir fabrika sınıfı yazılıp bu tabloya eklenir; mevcut fabrikalar değişmez (açık/kapalı ilkesi).
+- Gemini'ye özgü ayarlar (`NEARSWAP_GEMINI_THINKING`, `NEARSWAP_GEMINI_FALLBACK_MODELS`) yalnızca `GeminiServiceFactory` içinde okunur.
+
+### Adapter ile ilişkisi
+
+Factory "hangi nesne oluşturulacak?" sorusunu, Adapter "oluşturulan nesne uygulamaya nasıl tek bir arayüz sunacak?" sorusunu çözer. Fabrikanın ürettiği her nesne bir Adapter'dır ve uygulama yalnızca `AIService` arayüzünü görür.
+
+### Neden başka bir kalıp değil
+
+- **Abstract Factory değil:** Her sağlayıcı tek bir ürün (`AIService`) üretir; birbiriyle uyumlu ürün aileleri yoktur.
+- **Singleton değil:** Testler her seferinde farklı ayarlarla yeni bir servis oluşturur; tek bir örneğe zorlamak testleri zorlaştırırdı.
+
+### Testler · `tests/test_factory.py` (16 test)
+
+Fabrika arayüzünün soyutluğu, sağlayıcı adına göre doğru fabrikanın seçilmesi (büyük/küçük harf duyarsız), bilinmeyen sağlayıcıda geçerli adların listelenmesi, her fabrikanın doğru uyarlayıcıyı ve gereken anahtarı istemesi, Gemini ayarlarının okunması ve mevcut kodu değiştirmeden yeni bir sağlayıcının eklenebilmesi.
