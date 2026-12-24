@@ -3,6 +3,7 @@
 Listing iki kalıpta rol alır:
 - Builder kalıbında **Product**: doğrudan değil, ListingBuilder.build() ile oluşturulur.
 - State kalıbında **Context**: durum işlemlerini o anki ListingState nesnesine devreder.
+- Composite kalıbında satılan şeyi (tek ürün ya da paket) `item` olarak taşır.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from nearswap.items import ListingItem
     from nearswap.states import ListingState
 
 
@@ -141,6 +143,7 @@ class Listing:
         category: Category,
         description: str,
         state: ListingState,
+        item: ListingItem | None = None,
     ) -> None:
         self.listing_id = listing_id
         self.room_id = room_id
@@ -151,6 +154,8 @@ class Listing:
         self.category = category
         self.description = description
         self._state = state
+        # Paket ilanda içindekiler (Composite). Fiyat ve açıklama Builder'da bundan hesaplanır.
+        self.item = item
 
     @property
     def state(self) -> ListingState:

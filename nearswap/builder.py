@@ -8,10 +8,12 @@ from abc import ABC, abstractmethod
 from decimal import Decimal
 from typing import Self
 
+from nearswap.items import ItemBundle, ListingItem
 from nearswap.models import Category, Listing, ListingDraft, ListingValidationError
 from nearswap.states import DraftState
 
 MAX_TITLE_LENGTH = 80
+MIN_BUNDLE_ITEMS = 2
 
 
 class ListingBuilder(ABC):
@@ -37,6 +39,10 @@ class ListingBuilder(ABC):
     def set_description(self, description: str) -> Self: ...
 
     @abstractmethod
+    def set_item(self, item: ListingItem) -> Self:
+        """Satılan şeyi (tek ürün ya da paket) belirler; fiyat ve açıklama bundan hesaplanır."""
+
+    @abstractmethod
     def build(self) -> Listing:
         """Taslak durumunda geçerli bir Listing döner ya da ListingValidationError fırlatır."""
 
@@ -53,6 +59,7 @@ class StandardListingBuilder(ListingBuilder):
         self._photos: list[str] = []
         self._category: Category | None = None
         self._description = ""
+        self._item: ListingItem | None = None
         return self
 
     def set_owner(self, room_id: str, seller_id: str) -> Self:
@@ -80,11 +87,28 @@ class StandardListingBuilder(ListingBuilder):
         self._description = description.strip()
         return self
 
+    def set_item(self, item: ListingItem) -> Self:
+        self._item = item
+        return self
+
     def build(self) -> Listing:
         room_id, seller_id = self._room_id, self._seller_id
         title, price, category = self._title, self._price, self._category
+        description = self._description
 
         problems: list[str] = []
+        item = self._item
+        if item is not None:
+            # Composite: fiyat ve açıklama içindekilerden hesaplanır; tek ürün ve paket aynı yoldan geçer.
+            if price is not None:
+                problems.append("Paket ilanında fiyat ayrıca girilmez; içindekilerden hesaplanır.")
+            item_problems = item.find_problems()
+            problems.extend(item_problems)
+            if isinstance(item, ItemBundle) and not item_problems and item.count() < MIN_BUNDLE_ITEMS:
+                problems.append(f"Paket en az {MIN_BUNDLE_ITEMS} ürün içermeli.")
+            price = item.price()
+            title = title or item.name
+            description = f"{description}\n\n{item.describe()}" if description else item.describe()
         if not room_id or not seller_id:
             problems.append("İlanın odası ve satıcısı belirtilmeli.")
         if not title:
@@ -111,15 +135,16 @@ class StandardListingBuilder(ListingBuilder):
             price=price,
             photos=tuple(self._photos),
             category=category,
-            description=self._description,
+            description=description,
             state=DraftState(),
+            item=item,
         )
         self.reset()
         return listing
 
 
 class ListingDirector:
-    """İki kurma senaryosu sunar: kullanıcı formundan ve yapay zekâ taslağından."""
+    """Kurma senaryolarını sunar: kullanıcı formundan, yapay zekâ taslağından ve paketten."""
 
     def __init__(self, builder: ListingBuilder) -> None:
         self._builder = builder
@@ -175,3 +200,29 @@ class ListingDirector:
             .set_price(price if price is not None else draft.suggested_price)
             .build()
         )
+
+    def from_bundle(
+        self,
+        item: ListingItem,
+        *,
+        room_id: str,
+        seller_id: str,
+        category: Category,
+        photo_urls: list[str],
+        title: str | None = None,
+        description: str = "",
+    ) -> Listing:
+        """Paket ilanı (ya da tek ürünü) kurar. Fiyat ve içerik listesi içindekilerden gelir;
+        başlık verilmezse paketin adı kullanılır, açıklama satıcının ekleyeceği nottur."""
+        builder = (
+            self._builder.reset()
+            .set_owner(room_id, seller_id)
+            .set_item(item)
+            .set_category(category)
+            .set_description(description)
+        )
+        if title:
+            builder.set_title(title)
+        for url in photo_urls:
+            builder.add_photo(url)
+        return builder.build()
