@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from nearswap.ai import create_ai_service
 from nearswap.builder import ListingDirector, StandardListingBuilder
 from nearswap.commands import HistoryEntry
+from nearswap.items import InvalidItemError, ItemBundle, ListingItem, SingleItem
 from nearswap.models import (
     Category,
     DraftNotFoundError,
@@ -46,6 +47,10 @@ from nearswap.service import ListingService, PreparedDraft
 from nearswap.storage import JsonFileStore
 
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_BUNDLE_DEPTH = 3
+"""Paket ilanda iç içe paket sınırı: "Oda eşyaları > Mutfak seti > Bardaklar" gibi üç düzey."""
+MAX_BUNDLE_ITEMS = 30
+"""Bir paket ilandaki toplam ürün sınırı; çok büyük isteklerin sunucuyu yormasını önler."""
 INDEX_PAGE = Path(__file__).parent / "static" / "index.html"
 logger = logging.getLogger("uvicorn.error")  # uvicorn'un Terminal çıktısına yazar
 
@@ -63,6 +68,56 @@ class ListingIn(BaseModel):
     photo_urls: list[str] = Field(default_factory=list, examples=[["https://ornek.com/lamba.jpg"]])
 
 
+class ItemIn(BaseModel):
+    """Paket ilandaki bir öğe: ya fiyatı olan tek ürün ya da içinde öğeler olan bir paket."""
+
+    name: str = Field(examples=["Mutfak seti"])
+    price: Decimal | None = Field(default=None, description="Yalnızca tek üründe verilir", examples=["120"])
+    items: list[ItemIn] | None = Field(default=None, description="Yalnızca pakette verilir")
+
+
+class BundleListingIn(BaseModel):
+    room_id: str = Field(examples=["yurt-a-blok"])
+    seller_id: str = Field(examples=["handan"])
+    category: Category
+    item: ItemIn = Field(
+        examples=[
+            {
+                "name": "Oda eşyaları",
+                "items": [
+                    {"name": "Masa", "price": "300"},
+                    {"name": "Mutfak seti", "items": [{"name": "Tava", "price": "120"}, {"name": "Tencere", "price": "150"}]},
+                ],
+            }
+        ]
+    )
+    title: str | None = Field(default=None, description="Verilmezse paketin adı kullanılır")
+    description: str = ""
+    photo_urls: list[str] = Field(default_factory=list, examples=[["https://ornek.com/oda.jpg"]])
+
+
+class ItemOut(BaseModel):
+    """İlandaki ürün ya da paket; paketin fiyatı ve ürün sayısı içindekilerden hesaplanmış hâliyle."""
+
+    name: str
+    kind: str = Field(description='"urun" ya da "paket"')
+    price: Decimal
+    count: int = Field(description="İçerdiği tek ürün sayısı; tek ürün için 1")
+    items: list[ItemOut] = Field(default_factory=list)
+
+    @classmethod
+    def of(cls, item: ListingItem) -> ItemOut:
+        if isinstance(item, ItemBundle):
+            return cls(
+                name=item.name,
+                kind="paket",
+                price=item.price(),
+                count=item.count(),
+                items=[cls.of(child) for child in item.children()],
+            )
+        return cls(name=item.name, kind="urun", price=item.price(), count=item.count())
+
+
 class ListingOut(BaseModel):
     listing_id: str
     room_id: str
@@ -73,6 +128,7 @@ class ListingOut(BaseModel):
     description: str
     photos: list[str]
     status: str
+    item: ItemOut | None = Field(default=None, description="Paket ilanda içindekiler; tek ilanda boş")
 
     @classmethod
     def of(cls, listing: Listing) -> ListingOut:
@@ -86,6 +142,7 @@ class ListingOut(BaseModel):
             description=listing.description,
             photos=list(listing.photos),
             status=listing.status,
+            item=ItemOut.of(listing.item) if listing.item is not None else None,
         )
 
 
@@ -137,6 +194,34 @@ class DraftListingIn(BaseModel):
 
 
 # --- Uygulama -----------------------------------------------------------------------------
+
+
+def build_item(spec: ItemIn) -> ListingItem:
+    """İstekteki öğe ağacını Composite nesnelerine çevirir (SingleItem / ItemBundle).
+
+    Kurallar: bir öğe ya fiyat ya da içindekiler taşır, ikisini birden değil; iç içe paket en
+    fazla MAX_BUNDLE_DEPTH düzey, toplam ürün en fazla MAX_BUNDLE_ITEMS olabilir. Boş paket ve
+    "en az iki ürün" kuralını Builder denetler; burası yalnızca isteğin biçimini denetler.
+    """
+    item = _build_item(spec, depth=1)
+    if item.count() > MAX_BUNDLE_ITEMS:
+        raise InvalidItemError(f"Bir paket ilanda en fazla {MAX_BUNDLE_ITEMS} ürün olabilir.")
+    return item
+
+
+def _build_item(spec: ItemIn, *, depth: int) -> ListingItem:
+    if spec.items is not None and spec.price is not None:
+        raise InvalidItemError(f'"{spec.name}" için ya fiyat ya da içindekiler verilmeli, ikisi birden değil.')
+    if spec.items is None:
+        if spec.price is None:
+            raise InvalidItemError(f'"{spec.name}" ürününün fiyatı girilmeli.')
+        return SingleItem(spec.name, spec.price)
+    if depth > MAX_BUNDLE_DEPTH:
+        raise InvalidItemError(f"Paketler en fazla {MAX_BUNDLE_DEPTH} düzey iç içe olabilir.")
+    bundle = ItemBundle(spec.name)
+    for child in spec.items:
+        bundle.add(_build_item(child, depth=depth + 1))
+    return bundle
 
 
 def create_default_service() -> ListingService:
@@ -196,6 +281,10 @@ def create_app(service: ListingService | None = None) -> FastAPI:
     @app.exception_handler(ListingValidationError)
     async def _validation(_: Request, exc: ListingValidationError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"error": "gecersiz_ilan", "problems": exc.problems})
+
+    @app.exception_handler(InvalidItemError)
+    async def _invalid_item(_: Request, exc: InvalidItemError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "gecersiz_paket", "detail": str(exc)})
 
     @app.exception_handler(ModerationRejectedError)
     async def _rejected(_: Request, exc: ModerationRejectedError) -> JSONResponse:
@@ -298,6 +387,26 @@ def create_app(service: ListingService | None = None) -> FastAPI:
                 category=body.category,
                 description=body.description,
                 photo_urls=body.photo_urls,
+            )
+        return ListingOut.of(listing)
+
+    @app.post("/listings/bundle", response_model=ListingOut, status_code=201, tags=["ilanlar"])
+    def create_bundle_listing(body: BundleListingIn) -> ListingOut:
+        """Paket ilan verir (Composite): birkaç ürün ya da iç içe paketler tek ilanda satılır.
+
+        Fiyat girilmez; ilanın fiyatı ve açıklamadaki içerik listesi paketten hesaplanır.
+        Başlık verilmezse paketin adı kullanılır.
+        """
+        item = build_item(body.item)
+        with _ai_errors("Paket ilan"):
+            listing = svc.create_bundle(
+                item,
+                room_id=body.room_id,
+                seller_id=body.seller_id,
+                category=body.category,
+                photo_urls=body.photo_urls,
+                title=body.title or None,
+                description=body.description,
             )
         return ListingOut.of(listing)
 

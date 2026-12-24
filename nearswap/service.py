@@ -31,6 +31,7 @@ from nearswap.models import (
     ModerationRejectedError,
     NearSwapError,
 )
+from nearswap.items import ListingItem
 from nearswap.moderation import ModerationHandler
 from nearswap.storage import JsonFileStore
 
@@ -159,6 +160,30 @@ class ListingService:
             category=category,
             description=description,
             photo_urls=photo_urls,
+        )
+        return self._publish(listing)
+
+    def create_bundle(
+        self,
+        item: ListingItem,
+        *,
+        room_id: str,
+        seller_id: str,
+        category: Category,
+        photo_urls: list[str],
+        title: str | None = None,
+        description: str = "",
+    ) -> Listing:
+        """Paket ilan verir (Composite). Fiyat ve içerik listesi paketten hesaplanır;
+        ilan diğer ilanlar gibi denetim zincirinden geçip yayınlanır."""
+        listing = self._director.from_bundle(
+            item,
+            room_id=room_id,
+            seller_id=seller_id,
+            category=category,
+            photo_urls=photo_urls,
+            title=title,
+            description=description,
         )
         return self._publish(listing)
 

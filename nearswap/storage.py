@@ -3,7 +3,8 @@
 ListingService'in kullandığı yardımcı bir kayıt katmanıdır; tasarım kalıplarından biri değildir.
 
 Dosyalar (varsayılan klasör: data/, .env içinde NEARSWAP_DATA_DIR ile değiştirilebilir):
-    listings.json     ilanlar, durum adıyla birlikte ("aktif", "rezerve" ...)
+    listings.json     ilanlar, durum adıyla birlikte ("aktif", "rezerve" ...); paket ilanlarda
+                      paketin içindekiler de (iç içe paketlerle birlikte) saklanır
     photos.json       fotoğraf kimliği -> MIME türü
     photos/<kimlik>   fotoğrafın kendisi
 
@@ -20,6 +21,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from nearswap.items import InvalidItemError, ItemBundle, ListingItem, SingleItem
 from nearswap.models import Category, Listing
 from nearswap.states import ActiveState, DraftState, ListingState, ReservedState, SoldState
 
@@ -31,8 +33,37 @@ STATE_BY_NAME: dict[str, type[ListingState]] = {cls().name: cls for cls in _STAT
 _PHOTO_ID = re.compile(r"[0-9a-f]{12}")
 
 
+MAX_ITEM_DEPTH = 5
+"""Kayıttan geri kurulan paket ağacının en fazla derinliği; bozuk ya da elle değiştirilmiş
+bir dosyanın sonsuz iç içe paketle yüklemeyi kilitlemesini önler."""
+
+
+def _item_to_dict(item: ListingItem) -> dict[str, Any]:
+    """Paket ağacını JSON'a çevirir. Tek ürün fiyatıyla, paket içindekilerle saklanır;
+    paketin fiyatı saklanmaz, yüklenirken içindekilerden yeniden hesaplanır."""
+    if isinstance(item, ItemBundle):
+        return {"name": item.name, "items": [_item_to_dict(child) for child in item.children()]}
+    return {"name": item.name, "price": str(item.price())}
+
+
+def _item_from_dict(data: Any, depth: int = 0) -> ListingItem:
+    """_item_to_dict'in tersi. Hatalı kayıtta ValueError fırlatır; ilan yüklenirken atlanır."""
+    if not isinstance(data, dict) or depth > MAX_ITEM_DEPTH:
+        raise ValueError("Paket kaydı okunamadı.")
+    name = str(data["name"])
+    try:
+        if "items" in data:
+            bundle = ItemBundle(name)
+            for child in data["items"]:
+                bundle.add(_item_from_dict(child, depth + 1))
+            return bundle
+        return SingleItem(name, Decimal(str(data["price"])))
+    except InvalidItemError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def _listing_to_dict(listing: Listing) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "listing_id": listing.listing_id,
         "room_id": listing.room_id,
         "seller_id": listing.seller_id,
@@ -43,6 +74,9 @@ def _listing_to_dict(listing: Listing) -> dict[str, Any]:
         "description": listing.description,
         "status": listing.status,
     }
+    if listing.item is not None:
+        data["item"] = _item_to_dict(listing.item)
+    return data
 
 
 def _listing_from_dict(item: dict[str, Any]) -> Listing:
@@ -56,6 +90,7 @@ def _listing_from_dict(item: dict[str, Any]) -> Listing:
         category=Category(item["category"]),
         description=str(item.get("description", "")),
         state=STATE_BY_NAME[item["status"]](),
+        item=_item_from_dict(item["item"]) if "item" in item else None,
     )
 
 
