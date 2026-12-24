@@ -7,7 +7,7 @@ EBLG443 Tasarım Kalıpları dönem projesi, İstanbul Nişantaşı Üniversites
 |---|---|
 | Ekip | Pelin ALACA (20222022383), Handan VURAL (20222022396) |
 | Dil | Python 3.11+, FastAPI |
-| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method, Command |
+| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method, Command, Template Method |
 | Yapay zekâ | Fotoğraftan ilan taslağı üretme, ilanı yayından önce denetleme (Gemini ya da OpenAI) |
 
 | Belge | İçerik |
@@ -75,6 +75,8 @@ docs/TASARIM.md       tasarım belgesi
 | **Factory Method** | Creator | `AIServiceFactory` |
 | | ConcreteCreator | `FakeAIServiceFactory`, `OpenAIServiceFactory`, `GeminiServiceFactory` |
 | | Product | `AIService` (somut ürünler: `FakeAIAdapter`, `OpenAIAdapter`, `GeminiAdapter`) |
+| **Template Method** | AbstractClass | `CheckingHandler` (şablon metot `handle`, ilkel işlem `_find_problem`) |
+| | ConcreteClass | `BannedWordsHandler`, `ContactInfoHandler`, `PriceSanityHandler`, `AIModerationHandler` |
 | **Adapter** | Target | `AIService` |
 | | Adaptee | `openai.OpenAI`, `google.genai.Client` |
 | | Adapter | `OpenAIAdapter`, `GeminiAdapter` (testler için `FakeAIAdapter`) |
@@ -82,7 +84,7 @@ docs/TASARIM.md       tasarım belgesi
 | | State | `ListingState` |
 | | ConcreteState | `DraftState`, `ActiveState`, `ReservedState`, `SoldState` |
 | **Chain of Responsibility** | Handler | `ModerationHandler` |
-| | ConcreteHandler | `BannedWordsHandler` → `PriceSanityHandler` → `AIModerationHandler` |
+| | ConcreteHandler | `BannedWordsHandler` → `ContactInfoHandler` → `PriceSanityHandler` → `AIModerationHandler` |
 | | Client | `ListingService` |
 | **Command** | Command | `ListingCommand` (`execute`, `undo`) |
 | | ConcreteCommand | `PublishCommand`, `ReserveCommand`, `MarkSoldCommand`, `CancelReservationCommand` |
@@ -100,7 +102,7 @@ POST /ai/draft                              fotoğraf seçilince
 
 POST /listings/from-draft                   Yayınla'ya basınca (kullanıcının düzeltmeleriyle)
   ├─ ListingDirector.from_ai_draft(...)     Builder   -> Listing (taslak)
-  ├─ zincir.handle(listing)                 Chain     -> BannedWords → PriceSanity → AIModeration
+  ├─ zincir.handle(listing)                 Chain     -> BannedWords → ContactInfo → PriceSanity → AIModeration
   └─ CommandHistory.run(PublishCommand)     Command   -> listing.publish(), State -> aktif
 ```
 

@@ -450,3 +450,55 @@ State "bu durumda hangi işlem yapılabilir?" sorusunu, Command "yapılan işlem
 ### Testler · `tests/test_commands.py` (29 test)
 
 Her komutun `execute()` ile ilanı doğru duruma geçirmesi ve `undo()` ile önceki duruma döndürmesi, izin verilmeyen işlemin geçmişe eklenmemesi, `undo_last` ile yalnızca son işlemin ve arka arkaya iki işlemin geri alınması, geri alınacak işlem yokken anlamlı hata, `ListingCommand`'ın doğrudan örneklenememesi, her ilanın ayrı geçmişi, geri alınmış halin diske yazılması ve `/undo`, `/history` uçlarının 409 ve 404 durumlarıyla birlikte çalışması.
+
+## 12. Template Method (davranışsal) · `moderation.py`
+
+### Problem
+
+Chain of Responsibility'deki denetim halkalarının (`BannedWordsHandler`, `PriceSanityHandler`, `AIModerationHandler`) üçü de aynı adımları tekrar ediyordu: ilanı kontrol et, sorun varsa `ModerationResult.reject(...)` ile reddet, yoksa `_pass_to_next()` ile sonraki halkaya ilet. Yalnızca kontrolün kendisi değişiyordu. Yeni bir halka yazan kişi reddetme ya da iletme adımını unutursa zincir sessizce bozulabilirdi.
+
+### Çözüm
+
+Ortak akış `CheckingHandler` sınıfındaki `handle()` şablon metoduna taşındı ve `@final` ile işaretlendi; alt sınıflar bu akışı değiştiremez. Her halka yalnızca değişen adımı, yani `_find_problem(listing)` metodunu yazar: sorun varsa ret sebebini, yoksa `None` döner. `_checker_name()` ise kancadır (hook); ret sonucunda hangi denetimin reddettiği yazılır ve istenirse alt sınıf değiştirebilir.
+
+Bu yapı sayesinde yeni bir özellik olarak **iletişim bilgisi denetimi** (`ContactInfoHandler`) yalnızca `_find_problem` yazılarak eklendi. İlan metninde telefon numarası (0532 123 45 67, +90 532 123 45 67 vb.) ya da e-posta adresi varsa ilan reddedilir; "1500 TL", "2023 model" gibi sayılar reddedilmez. Zincirdeki sıra: yasaklı kelime → iletişim bilgisi → fiyat → yapay zekâ.
+
+| Rol | Sınıf |
+|---|---|
+| AbstractClass | `CheckingHandler` (şablon metot: `handle`, ilkel işlem: `_find_problem`, kanca: `_checker_name`) |
+| ConcreteClass | `BannedWordsHandler`, `ContactInfoHandler`, `PriceSanityHandler`, `AIModerationHandler` |
+
+```mermaid
+classDiagram
+    class ModerationHandler {
+        <<abstract>>
+        +set_next(handler)
+        +handle(listing) ModerationResult
+    }
+    class CheckingHandler {
+        <<abstract>>
+        +handle(listing) ModerationResult «final, şablon metot»
+        #_find_problem(listing) str|None «ilkel işlem»
+        #_checker_name() str «kanca»
+    }
+    ModerationHandler <|-- CheckingHandler
+    CheckingHandler <|-- BannedWordsHandler
+    CheckingHandler <|-- ContactInfoHandler
+    CheckingHandler <|-- PriceSanityHandler
+    CheckingHandler <|-- AIModerationHandler
+```
+
+### Tasarım kararları
+
+- `ModerationHandler` (Chain of Responsibility'nin Handler arayüzü) değiştirilmedi; şablon onun altına ayrı bir sınıf olarak eklendi. Böylece zincir mekanizması ile halkaların iç akışı ayrı sorumluluklar olarak kaldı.
+- Mevcut halkaların davranışı ve ret mesajları değişmedi; eski testlerin hepsi değişmeden geçiyor.
+- İletişim bilgisi denetimi yapay zekâdan önce çalışır; telefon numarası içeren ilan için API hiç çağrılmaz.
+
+### Neden başka bir kalıp değil
+
+- **Strategy değil:** Strategy'de değişen davranış ayrı bir nesneye konur ve çalışma anında bileşimle (composition) değiştirilir. Burada değişen adım alt sınıfta yazılır ve kalıtımla (inheritance) gelir; akışın kontrolü üst sınıftadır.
+- **Chain of Responsibility'nin yerine değil:** Zincir "isteği hangi nesnenin işleyeceğini" belirler, şablon ise "her halkanın kendi içinde hangi adımları izleyeceğini". İkisi aynı sınıflarda birlikte çalışır.
+
+### Testler · `tests/test_template_method.py` (20 test)
+
+Şablon sınıfının soyutluğu, sorun bulunduğunda ret sebebi ve sınıf adıyla reddetme, sorun yokken sonraki halkaya iletme, ilk sorunda zincirin durması, kancanın ret sonucundaki adı değiştirebilmesi, somut halkaların `handle`'ı yeniden yazmadan yalnızca `_find_problem`'i doldurması, telefon ve e-posta biçimlerinin yakalanması, sıradan sayıların yanlışlıkla reddedilmemesi ve varsayılan zincirin sırası.
