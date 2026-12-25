@@ -7,7 +7,7 @@ EBLG443 Tasarım Kalıpları dönem projesi, İstanbul Nişantaşı Üniversites
 |---|---|
 | Ekip | Pelin ALACA (20222022383), Handan VURAL (20222022396) |
 | Dil | Python 3.11+, FastAPI |
-| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method, Command, Template Method |
+| Tasarım kalıpları | Builder, Adapter, State, Chain of Responsibility, Factory Method, Command, Template Method, Composite |
 | Yapay zekâ | Fotoğraftan ilan taslağı üretme, ilanı yayından önce denetleme (Gemini ya da OpenAI) |
 
 | Belge | İçerik |
@@ -49,6 +49,7 @@ python scripts/try_ai.py urun.jpg         # seçili sağlayıcıyı sunucu olmad
 ```
 nearswap/
 ├── models.py         Listing, Category, ListingDraft, ModerationResult, hatalar, turkish_lower
+├── items.py          Composite                 (yapısal)
 ├── builder.py        Builder                   (yaratımsal)
 ├── factory.py        Factory Method            (yaratımsal)
 ├── ai.py             Adapter                   (yapısal)
@@ -56,7 +57,7 @@ nearswap/
 ├── moderation.py     Chain of Responsibility   (davranışsal)
 ├── commands.py       Command                   (davranışsal)
 ├── service.py        ListingService: kalıpları ilan verme akışında birleştirir
-├── storage.py        JsonFileStore: ilanları ve fotoğrafları diskte saklar
+├── storage.py        JsonFileStore: ilanları (paketlerin içindekilerle) ve fotoğrafları diskte saklar
 ├── api.py            FastAPI uç noktaları
 └── static/index.html kullanıcı arayüzü
 tests/                her modül için ayrı test dosyası
@@ -91,6 +92,10 @@ docs/TASARIM.md       tasarım belgesi
 | | Invoker | `CommandHistory` |
 | | Receiver | `Listing` |
 | | Client | `ListingService` |
+| **Composite** | Component | `ListingItem` (`price`, `describe`, `count`) |
+| | Leaf | `SingleItem` |
+| | Composite | `ItemBundle` (`add`, `remove`, `children`) |
+| | Client | `ListingDirector.from_bundle`, `POST /listings/bundle`, `JsonFileStore` (yalnızca `ListingItem` üzerinden çalışır) |
 
 Bütün arayüzler `abc.ABC` ile tanımlıdır ve her rol ayrı bir sınıfla karşılanır. Kalıplar çatıdan bağımsızdır; FastAPI yalnızca dış katmandır.
 
@@ -117,6 +122,7 @@ Taslak yayınlarken yeniden üretilmez; yapay zekâ bir kez taslak, bir kez dene
 | POST | `/listings/from-draft` | Saklanan taslaktan ilan verir; yapay zekâ yalnızca denetim için çağrılır |
 | POST | `/listings/from-photo` | Fotoğraftan tek adımda ilan verir (başlık, fiyat, kategori, açıklama isteğe bağlı) |
 | POST | `/listings` | Formdan ilan verir |
+| POST | `/listings/bundle` | Paket ilan verir: iç içe ürünler ve paketler; fiyat ve içerik listesi paketten hesaplanır |
 | GET | `/rooms/{room_id}/listings` | Odadaki ilanlar |
 | GET | `/listings/{id}` | Tek ilan |
 | POST | `/listings/{id}/reserve` | Rezerve et |

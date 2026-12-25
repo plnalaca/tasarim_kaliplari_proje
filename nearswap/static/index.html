@@ -102,6 +102,19 @@
   .log .pattern { font-weight: 700; margin-right: 6px; }
   .log .empty { color: var(--ink-soft); background: transparent; padding: 0; }
 
+  /* --- Paket ilan (Composite) ------------------------------------------------------ */
+  .items { display: grid; gap: 8px; }
+  .item-row { display: grid; grid-template-columns: 1fr 110px 34px; gap: 6px; align-items: center; }
+  .item-row button, .sub button.add { border: 1px solid var(--line); background: var(--paper); border-radius: 8px; height: 34px; cursor: pointer; }
+  .sub { border-left: 3px solid var(--draft); padding: 6px 0 6px 10px; display: grid; gap: 6px; }
+  .sub > .item-row:first-child input { font-weight: 700; }
+  .item-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .item-tools .total { margin-left: auto; font-weight: 700; }
+  details.bundle { font-size: 14px; }
+  details.bundle summary { cursor: pointer; font-weight: 700; }
+  details.bundle ul { margin: 4px 0 0; padding-left: 18px; }
+  details.bundle li span { color: var(--ink-soft); }
+
   /* --- İlan panosu --------------------------------------------------------------- */
   .board-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 20px; margin-top: 16px; }
@@ -173,6 +186,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="true" aria-controls="photo-form" id="tab-photo">Fotoğraftan</button>
         <button role="tab" aria-selected="false" aria-controls="manual-form" id="tab-manual">Elle</button>
+        <button role="tab" aria-selected="false" aria-controls="bundle-form" id="tab-bundle">Paket</button>
       </div>
 
       <!-- Fotoğraftan: Adapter -> Builder (from_ai_draft) -> Chain -> State -->
@@ -223,6 +237,36 @@
           <span id="m-drop-text">Fotoğrafı buraya sürükle ya da seçmek için tıkla</span>
         </label>
         <button class="btn" id="m-submit" type="submit">Yayınla</button>
+      </form>
+
+      <!-- Paket: birkaç ürün ya da iç içe paketler tek ilanda (Composite) -> Builder -> Chain -> State -->
+      <form id="bundle-form" role="tabpanel" aria-labelledby="tab-bundle" hidden>
+        <div class="row">
+          <label class="field">Paketin adı<input id="b-name" placeholder="Oda eşyaları"></label>
+          <label class="field">Kategori
+            <select id="b-category">
+              <option value="elektronik">Elektronik</option>
+              <option value="mobilya" selected>Mobilya</option>
+              <option value="kitap">Kitap</option>
+              <option value="giyim">Giyim</option>
+              <option value="mutfak">Mutfak</option>
+              <option value="diger">Diğer</option>
+            </select>
+          </label>
+        </div>
+        <div class="field">İçindekiler <span class="opt">fiyat girme, toplam içindekilerden hesaplanır</span></div>
+        <div class="items" id="b-items"></div>
+        <div class="item-tools">
+          <button class="btn ghost" type="button" id="b-add-item">+ Ürün</button>
+          <button class="btn ghost" type="button" id="b-add-sub">+ Alt paket</button>
+          <span class="total" id="b-total">Toplam: 0 ₺</span>
+        </div>
+        <label class="field">Açıklama <span class="opt">isteğe bağlı</span><textarea id="b-desc"></textarea></label>
+        <label class="drop" id="b-drop">
+          <input type="file" id="b-file" accept="image/*" aria-label="Paketin fotoğrafı">
+          <span id="b-drop-text">Fotoğrafı buraya sürükle ya da seçmek için tıkla</span>
+        </label>
+        <button class="btn" id="b-submit" type="submit">Yayınla</button>
       </form>
 
       <div class="log" aria-live="polite">
@@ -314,6 +358,7 @@ function explainError(r) {
     log("Chain of Responsibility", `${d.checked_by} reddetti: ${d.reason}`, true);
     return d.reason;
   }
+  if (d.error === "gecersiz_paket") { log("Composite", d.detail, true); return d.detail; }
   if (d.error === "gecersiz_islem") { log("State", d.detail, true); return d.detail; }
   if (d.error === "geri_alinacak_islem_yok") { log("Command", d.detail, true); return d.detail; }
   if (r.status === 503) { log("Adapter", d.detail, true); return d.detail; }
@@ -340,16 +385,16 @@ function logPublished(listing, fromPhoto, reusedDraft = false) {
 }
 
 // --- Sekmeler ----------------------------------------------------------------------
-for (const [tab, form, other, otherForm] of [["tab-photo", "photo-form", "tab-manual", "manual-form"], ["tab-manual", "manual-form", "tab-photo", "photo-form"]]) {
+const TABS = [["tab-photo", "photo-form"], ["tab-manual", "manual-form"], ["tab-bundle", "bundle-form"]];
+for (const [tab] of TABS) {
   $(tab).addEventListener("click", () => {
-    $(tab).setAttribute("aria-selected", "true"); $(other).setAttribute("aria-selected", "false");
-    $(form).hidden = false; $(otherForm).hidden = true;
+    for (const [t, f] of TABS) { $(t).setAttribute("aria-selected", String(t === tab)); $(f).hidden = t !== tab; }
   });
 }
 
 // --- Fotoğraf seçimi ve yapay zekâ önerisi ---------------------------------------------
 const drop = $("drop");
-for (const zone of [drop, $("m-drop")]) {
+for (const zone of [drop, $("m-drop"), $("b-drop")]) {
   ["dragenter", "dragover"].forEach((e) => zone.addEventListener(e, () => zone.classList.add("over")));
   ["dragleave", "drop"].forEach((e) => zone.addEventListener(e, () => zone.classList.remove("over")));
 }
@@ -458,6 +503,104 @@ $("manual-form").addEventListener("submit", async (e) => {
   loadBoard();
 });
 
+// --- Paket ilan (Composite) -----------------------------------------------------------
+// Form bir ağaç kurar: her satır tek ürün (ad + fiyat), her alt paket kendi satırlarını taşır.
+// Sunucuya aynı ağaç gönderilir; fiyatı ve içerik listesini sunucudaki ItemBundle hesaplar.
+function itemRow(container, { name = "", price = "" } = {}) {
+  const row = document.createElement("div"); row.className = "item-row";
+  const n = document.createElement("input"); n.placeholder = "Ürün adı"; n.value = name; n.className = "i-name";
+  const p = document.createElement("input"); p.placeholder = "Fiyat"; p.inputMode = "decimal"; p.value = price; p.className = "i-price";
+  const del = document.createElement("button"); del.type = "button"; del.textContent = "✕"; del.title = "Çıkar";
+  del.addEventListener("click", () => { row.remove(); updateTotal(); });
+  p.addEventListener("input", updateTotal);
+  row.append(n, p, del); container.append(row);
+  return row;
+}
+
+function subBundle(container) {
+  const box = document.createElement("div"); box.className = "sub";
+  const head = itemRow(box); head.querySelector(".i-name").placeholder = "Alt paketin adı";
+  head.querySelector(".i-price").replaceWith(document.createElement("span"));  // paketin fiyatı girilmez
+  head.querySelector("button").onclick = () => { box.remove(); updateTotal(); };
+  const list = document.createElement("div"); list.className = "items";
+  const add = document.createElement("button"); add.type = "button"; add.className = "add"; add.textContent = "+ Ürün";
+  add.addEventListener("click", () => itemRow(list));
+  box.append(list, add); container.append(box);
+  itemRow(list); itemRow(list);
+}
+
+function readItems(container) {
+  const items = [];
+  for (const el of container.children) {
+    if (el.classList.contains("sub")) {
+      const name = el.querySelector(".i-name").value.trim();
+      items.push({ name, items: readItems(el.querySelector(".items")) });
+    } else {
+      const name = el.querySelector(".i-name").value.trim();
+      const price = el.querySelector(".i-price").value.trim().replace(",", ".");
+      if (name || price) items.push({ name, price: price || null });  // tamamen boş satır atlanır
+    }
+  }
+  return items;
+}
+
+function updateTotal() {
+  let sum = 0;
+  for (const p of $("b-items").querySelectorAll(".i-price")) sum += Number(p.value.replace(",", ".")) || 0;
+  $("b-total").textContent = "Toplam: " + money(sum);
+}
+
+function resetBundleForm() {
+  $("b-items").replaceChildren(); itemRow($("b-items")); itemRow($("b-items")); updateTotal();
+}
+
+$("b-add-item").addEventListener("click", () => itemRow($("b-items")));
+$("b-add-sub").addEventListener("click", () => subBundle($("b-items")));
+$("b-file").addEventListener("change", () => {
+  const file = $("b-file").files[0];
+  if (file) showPreview($("b-drop"), $("b-drop-text"), file);
+});
+resetBundleForm();
+
+$("bundle-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const done = busy($("b-submit"));
+  const photoUrls = [];
+  const file = $("b-file").files[0];
+  if (file) {
+    const fd = new FormData(); fd.append("photo", file);
+    const up = await call("POST", "/photos", fd);
+    if (!up.ok) { done(); toast(explainError(up), true); return; }
+    photoUrls.push(up.data.url);
+  }
+  const body = {
+    room_id: $("room").value.trim(), seller_id: $("seller").value.trim(),
+    category: $("b-category").value, description: $("b-desc").value,
+    item: { name: $("b-name").value.trim(), items: readItems($("b-items")) },
+    photo_urls: photoUrls,
+  };
+  const r = await call("POST", "/listings/bundle", body);
+  done();
+  if (!r.ok) { toast(explainError(r), true); return; }
+  log("Composite", `"${r.data.item.name}" paketi: ${r.data.item.count} ürün, toplam ${money(r.data.item.price)}; fiyat içindekilerden hesaplandı.`);
+  logPublished(r.data, false); toast("Yayınlandı: " + r.data.title);
+  e.target.reset(); clearPreview($("b-drop"), $("b-drop-text")); resetBundleForm();
+  loadBoard();
+});
+
+// Paket ilanın kartında içindekiler açılır-kapanır bir ağaç olarak gösterilir.
+function bundleTree(item) {
+  const ul = document.createElement("ul");
+  for (const child of item.items) {
+    const li = document.createElement("li");
+    const price = document.createElement("span"); price.textContent = " · " + money(child.price);
+    li.append(document.createTextNode(child.name), price);
+    if (child.kind === "paket") li.append(bundleTree(child));
+    ul.append(li);
+  }
+  return ul;
+}
+
 // --- İlan panosu ------------------------------------------------------------------
 function card(l) {
   const el = document.createElement("article"); el.className = "card" + (l.status === "satildi" ? " is-sold" : "");
@@ -482,7 +625,11 @@ function card(l) {
   const meta = document.createElement("div"); meta.className = "meta";
   meta.textContent = `${CATEGORY_LABEL[l.category] || l.category}, satıcı: ${l.seller_id}`;
   body.append(title, price, meta);
-  if (l.description) { const d = document.createElement("p"); d.className = "desc"; d.textContent = l.description; body.append(d); }
+  if (l.item) {
+    const det = document.createElement("details"); det.className = "bundle";
+    const sum = document.createElement("summary"); sum.textContent = `Paketin içindekiler (${l.item.count} ürün)`;
+    det.append(sum, bundleTree(l.item)); body.append(det);
+  } else if (l.description) { const d = document.createElement("p"); d.className = "desc"; d.textContent = l.description; body.append(d); }
 
   // Bütün işlemler her zaman gösterilir: hangisinin geçerli olduğuna sunucudaki State karar verir.
   const actions = document.createElement("div"); actions.className = "actions";
