@@ -310,7 +310,7 @@ Reddedilen bir ilan kaydedilmez; fotoğraftan ilan verilirken reddedilen ilanın
 
 ## 9. Test stratejisi
 
-176 test, gerçek API'ye hiç istek atmadan çalışır; yapay zekâ gereken yerlerde `FakeAIAdapter` ya da sahte SDK istemcileri kullanılır.
+261 test, gerçek API'ye hiç istek atmadan çalışır; yapay zekâ gereken yerlerde `FakeAIAdapter` ya da sahte SDK istemcileri kullanılır.
 
 | Dosya | Test | Kapsam |
 |---|---|---|
@@ -320,7 +320,11 @@ Reddedilen bir ilan kaydedilmez; fotoğraftan ilan verilirken reddedilen ilanın
 | `test_ai.py` | 42 | İki adaptör, yanıt çevirme, sağlayıcı seçimi, yedek model |
 | `test_factory.py` | 16 | Fabrikaların seçilmesi ve doğru uyarlayıcıyı kurması |
 | `test_moderation.py` | 16 | Zincir ve halkalar |
+| `test_template_method.py` | 20 | Şablon metot, kanca ve iletişim bilgisi denetimi |
 | `test_commands.py` | 29 | Komutlar, geri alma, işlem geçmişi ve ilgili uç noktalar |
+| `test_items.py` | 27 | Tek ürün, paket, iç içe paketler, döngü ve boş paket kontrolü |
+| `test_bundle_listing.py` | 13 | Paket ilanın Builder ve Director ile kurulması |
+| `test_bundle_api.py` | 25 | Paket ilan ucu, denetim zinciri, durum değişiklikleri ve kayıt |
 | `test_storage.py` | 12 | Yeniden başlatma sonrası ilanlar, durumlar ve fotoğraflar |
 | `test_api.py` | 22 | Uçtan uca HTTP akışları, hata kodları ve taslağın yeniden kullanılması |
 
@@ -502,3 +506,82 @@ classDiagram
 ### Testler · `tests/test_template_method.py` (20 test)
 
 Şablon sınıfının soyutluğu, sorun bulunduğunda ret sebebi ve sınıf adıyla reddetme, sorun yokken sonraki halkaya iletme, ilk sorunda zincirin durması, kancanın ret sonucundaki adı değiştirebilmesi, somut halkaların `handle`'ı yeniden yazmadan yalnızca `_find_problem`'i doldurması, telefon ve e-posta biçimlerinin yakalanması, sıradan sayıların yanlışlıkla reddedilmemesi ve varsayılan zincirin sırası.
+
+## 13. Composite (yapısal) · `items.py`
+
+### Problem
+
+Yurttan taşınan bir öğrenci çoğu zaman birçok eşyayı birlikte satmak ister: bir mutfak seti, bir masa ve sandalyesi gibi. Her ilan tek bir ürünü temsil ediyordu; birden fazla ürünü tek ilanda satmak mümkün değildi. Ürünleri tek tek ilan etmek hem satıcıyı yorar hem de "hepsi birlikte" pazarlığını imkânsız kılar.
+
+### Çözüm
+
+Bir ilanın sattığı şey artık tek bir ürün ya da bir paket olabilir. Paketin içinde ürünler ya da başka paketler bulunabilir; örneğin "Oda eşyaları" paketinin içinde "Mutfak seti" paketi. Tek ürün ve paket aynı `ListingItem` arayüzünü uygular. Paketin fiyatı, ürün sayısı ve açıklaması içindekilerden hesaplanır: paket bu işlemleri çocuklarına devreder ve sonuçları birleştirir. İstemci (Builder) tek ürünle paketi ayırt etmeden kullanır.
+
+| Rol | Sınıf |
+|---|---|
+| Component | `ListingItem` (`name`, `price()`, `describe()`, `count()`, kanca: `find_problems()`) |
+| Leaf | `SingleItem` |
+| Composite | `ItemBundle` (`add()`, `remove()`, `children()`) |
+| Client | `StandardListingBuilder`, `ListingService` |
+
+```mermaid
+classDiagram
+    class ListingItem {
+        <<abstract>>
+        +name: str
+        +parent: ItemBundle
+        +price() Decimal
+        +describe(depth) str
+        +count() int
+        +find_problems() list
+    }
+    class SingleItem {
+        -_price: Decimal
+    }
+    class ItemBundle {
+        -_children: list
+        +add(item) ItemBundle
+        +remove(item) ItemBundle
+        +children() tuple
+    }
+    ListingItem <|-- SingleItem
+    ListingItem <|-- ItemBundle
+    ItemBundle o-- "0..*" ListingItem : içindekiler
+    Listing --> ListingItem : item
+    StandardListingBuilder ..> ListingItem : set_item
+```
+
+Örnek bir paketin `describe()` çıktısı, ilan açıklamasında içerik listesi olarak görünür:
+
+```
+- Oda eşyaları (5 ürün, 730 ₺)
+  - Masa (300 ₺)
+  - Sandalye (100 ₺)
+  - Mutfak seti (3 ürün, 330 ₺)
+    - Tava (120 ₺)
+    - Tencere (150 ₺)
+    - Bardak seti (60 ₺)
+```
+
+| Uç nokta | Ne yapar |
+|---|---|
+| `POST /listings/bundle` | Paket ilan verir. İstekte fiyat yoktur; her öğe ya fiyatı olan bir ürün ya da içinde öğeler olan bir pakettir. Yanıtta ilanın içindekiler ağaç olarak (`item`) döner |
+
+### Tasarım kararları
+
+- **Çocuk yönetimi yalnızca Composite'te.** `add`, `remove` ve `children` yalnızca `ItemBundle`'da bulunur; tek ürüne çocuk eklemek tip düzeyinde mümkün değildir (güvenlik öncelikli Composite). Ortak arayüzde yalnızca her öğe için anlamlı işlemler vardır.
+- **Ağaç bozulamaz.** Bir paket kendi içine, kendisini zaten içeren bir pakete ya da herhangi bir derinlikte döngü oluşturacak şekilde eklenemez. Bir ürün aynı anda iki pakette bulunamaz; her öğe içinde bulunduğu paketi (`parent`) bilir. Hatalı bir ekleme paketi değiştirmez ve `InvalidItemError` fırlatır.
+- **Fiyat saklanmaz, hesaplanır.** Paketin fiyatı her istendiğinde içindekilerden toplanır; bir iç pakete ürün eklendiğinde dış paketin fiyatı da kendiliğinden değişir. Fiyatlar `Decimal` ile toplanır, kuruş hatası olmaz.
+- **Builder ile birlikte.** Paket ilan yine Builder ile kurulur: `set_item()` verildiğinde ilanın fiyatı paketten, başlığı (verilmemişse) paketin adından, açıklaması satıcının notu ve içerik listesinden oluşur. Paket ilana ayrıca fiyat girilemez. Boş paketler `find_problems()` kancasıyla adlarıyla bildirilir; bir paket en az iki ürün içermelidir. Bu sorunlar Builder'ın diğer doğrulama sorunlarıyla birlikte tek seferde döner.
+- **Diğer kalıplarla birlikte.** İçerik listesi ilan açıklamasının parçası olduğu için denetim zinciri (Chain of Responsibility ve Template Method) iç paketlerdeki ürün adlarını da denetler; fiyat sınırı paketin toplamına uygulanır. Paket ilan diğer ilanlar gibi State kalıbıyla yönetilir ve Command ile geri alınabilir.
+- **Kayıt.** Paket ağacı `listings.json` içinde iç içe saklanır; paketin fiyatı kaydedilmez, yüklenirken içindekilerden yeniden hesaplanır. Paket özelliğinden önce kaydedilmiş ilanlar değişmeden okunur, bozuk bir paket kaydı olan ilan atlanır.
+- **İstek sınırları.** API, iç içe paketi en fazla 3 düzey ve bir paket ilandaki ürünleri en fazla 30 ile sınırlar; çok büyük istekler sunucuyu yormaz.
+
+### Neden başka bir kalıp değil
+
+- **Decorator değil:** Decorator da aynı arayüzü uygulayıp başka bir nesneyi sarar, ama tek bir nesneye davranış ekler. Composite ise birden çok parçayı bir bütün olarak gösterir ve parça-bütün ağacı kurar.
+- **Builder'ın yerine değil:** Builder nesnenin adım adım nasıl oluşturulacağını çözer; Composite oluşturulan nesnenin yapısını tanımlar. İkisi birlikte çalışır: paket ilan Builder ile kurulur.
+
+### Testler · `tests/test_items.py` (27 test), `tests/test_bundle_listing.py` (13 test), `tests/test_bundle_api.py` (25 test)
+
+Ortak arayüzün soyutluğu ve tek ürünle paketin aynı arayüzle kullanılması, iç içe paketlerde fiyat ve ürün sayısı, kuruşlu fiyatların tam toplanması, ekleme ve çıkarmadan sonra fiyatın güncellenmesi, döngü ve aynı ürünün iki pakette olmasının engellenmesi, içerik listesinin girintisi ve boş paketlerin adlarıyla bildirilmesi. Builder tarafında fiyat, başlık ve açıklamanın paketten gelmesi, paket ilana fiyat girilememesi, en az iki ürün kuralı ve Director senaryosu. API tarafında isteğin paket ağacına çevrilmesi, hatalı isteklerin 422 ile reddedilmesi, paketin denetim zincirinden geçmesi, durum değişikliklerinde içeriğin korunması ve sunucu yeniden başladıktan sonra paketin geri gelmesi.
